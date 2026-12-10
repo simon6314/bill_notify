@@ -1,5 +1,6 @@
 // 把這裡換成 Apps Script 部署後的網址（以 /exec 結尾）
 const API_URL = 'https://script.google.com/macros/s/AKfycbwaXe6NUpewpBWRxUdvb2qG6bdWWt9GfeccEaddtEeQSt--XRa3mQgu4YXTEht9zWUAZg/exec';
+let justPaid = null;   // 剛勾已繳的帳單：播一下打勾動畫
 
 const state = {
   month: currentMonthKey(),
@@ -114,10 +115,14 @@ function render() {
     if (amt !== null) total += amt;
     if (isPaid(b)) { if (amt !== null) paidTotal += amt; } else unpaidCount++;
   });
+  const paidCount = active.length - unpaidCount;
+  const pct = active.length ? Math.round(paidCount / active.length * 100) : 0;
   $('summary').innerHTML = `
-    <div><small>${typeFilter === '全部' ? '本月應繳' : typeFilter + '應繳'}</small><strong>${money(total)}</strong></div>
-    <div><small>已繳</small><strong style="color:var(--ok)">${money(paidTotal)}</strong></div>
-    <div><small>未繳</small><strong>${unpaidCount} 筆</strong></div>`;
+    <div class="sum-due"><span class="sum-ic">💰</span><small>${typeFilter === '全部' ? '本月應繳' : typeFilter + '應繳'}</small><strong>${money(total)}</strong></div>
+    <div class="sum-paid"><span class="sum-ic">✅</span><small>已繳</small><strong>${money(paidTotal)}</strong></div>
+    <div class="sum-todo"><span class="sum-ic">${unpaidCount ? '⏳' : '🎉'}</span><small>未繳</small><strong>${unpaidCount} 筆</strong></div>
+    ${active.length ? `<div class="progress"><div class="progress-head"><span>本月進度</span><b>已繳 ${paidCount} / ${active.length} 筆</b></div><i><em style="width:${pct}%"></em></i>
+      ${unpaidCount ? '' : '<p class="all-done">🎉 本月帳單全部繳清，辛苦了！</p>'}</div>` : ''}`;
 
   const sorted = [...active].sort((a, b) => (a.dueDay || 99) - (b.dueDay || 99));
   const list = sorted.map(renderBill).join('');
@@ -126,22 +131,37 @@ function render() {
   renderManage();
 }
 
+// 依名稱或類型給一個圖示，讓帳單一眼就認得
+function billIcon(b) {
+  const n = b.name || '';
+  const rules = [[/房貸|房租/, '🏠'], [/水費|自來水/, '💧'], [/電費|台電/, '⚡'], [/瓦斯|天然氣/, '🔥'], [/網路|寬頻|第四台|MOD/i, '🌐'],
+    [/電信|手機|中華|台哥大|遠傳|門號/, '📱'], [/保險|保費|壽險|產險/, '🛡️'], [/管理費/, '🏢'], [/學費|貸款/, '🎓'], [/停車|汽車|機車|燃料|牌照/, '🚗'],
+    [/Netflix|Disney|影/i, '🎬'], [/Spotify|音樂|KKBOX/i, '🎵'], [/YouTube/i, '▶️'], [/iCloud|Google|雲端|Dropbox/i, '☁️'], [/AI|ChatGPT|Claude/i, '🤖']];
+  const hit = rules.find(([re]) => re.test(n));
+  if (hit) return hit[1];
+  return b.type === '信用卡' ? '💳' : b.type === '訂閱' ? '📺' : '🧾';
+}
+
 function renderBill(b) {
   const paid = isPaid(b);
   const due = dueDateOf(b, state.month);
   const days = daysUntil(due);
-  let cls = '', dueCls = '', dueText = '';
+  let cls = '', dueCls = '', dueText = '', pill = '';
   if (paid) {
     cls = 'paid';
     dueText = '已繳';
+    pill = '✅ 已繳';
   } else if (days < 0) {
     cls = 'overdue'; dueCls = 'overdue';
     dueText = '已逾期 ' + (-days) + ' 天';
+    pill = '⚠️ 逾期 ' + (-days) + ' 天';
   } else if (days <= 3) {
     cls = 'soon'; dueCls = 'soon';
     dueText = days === 0 ? '今天繳款' : '還有 ' + days + ' 天';
+    pill = days === 0 ? '⏰ 今天' : '⏰ ' + days + ' 天後';
   } else {
     dueText = '還有 ' + days + ' 天';
+    pill = '📅 ' + days + ' 天後';
   }
 
   const badges = [
@@ -159,10 +179,11 @@ function renderBill(b) {
   const accountLine = b.account ? `扣款：${esc(b.account)}｜` : '';
 
   return `
-    <div class="bill ${cls}">
+    <div class="bill ${cls}${justPaid === b.id ? ' just-paid' : ''}" data-id="${esc(b.id)}">
       <div class="bill-head">
-        <div class="bill-name">${esc(b.name)}</div>
-        <div class="badges">${badges}</div>
+        <span class="bill-ic" aria-hidden="true">${billIcon(b)}</span>
+        <div class="bill-title"><div class="bill-name">${esc(b.name)}</div><div class="badges">${badges}</div></div>
+        <span class="pill">${pill}</span>
       </div>
       <div class="bill-meta">${closeLine}${accountLine}${b.period === '每年' ? '每年 ' + b.renewMonth + ' 月 ' : '每月 '}${b.dueDay || '—'} 號繳款
         <span class="due-text ${dueCls}">｜${dueText}</span>
@@ -179,7 +200,7 @@ function renderBill(b) {
         </div>
         <label class="paid-toggle">
           <input type="checkbox" ${paid ? 'checked' : ''} onchange="togglePaid('${esc(b.id)}', this.checked)">
-          已繳納
+          <span class="switch" aria-hidden="true"></span>已繳納
         </label>
       </div>
     </div>`;
@@ -203,7 +224,9 @@ async function togglePaid(id, paid) {
   if (!bill) return;
   const amount = amountOf(bill) ?? 0;
   state.payments[id] = { amount, paid };
+  justPaid = paid ? id : null;
   render();
+  justPaid = null;
   await savePayment(id, amount, paid);
 }
 
