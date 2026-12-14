@@ -30,11 +30,14 @@ function shiftMonth(key, delta) {
 // 把 Apps Script 回傳的 JSON 取出來；失敗就丟錯
 async function api(params) {
   if (!API_URL || API_URL.startsWith('PASTE_')) throw new Error('尚未設定 API_URL');
-  const qs = Object.entries(params)
-    .map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v))
-    .join('&');
-  const res = await fetch(API_URL + '?' + qs);
-  const data = await res.json();
+  // 每次都帶上存取密碼；後端說需要密碼時，跳出輸入框（auth.js）
+  const data = await SiteAuth.call(async token => {
+    const qs = Object.entries({ ...params, token })
+      .map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v))
+      .join('&');
+    const res = await fetch(API_URL + '?' + qs);
+    return res.json();
+  });
   if (!data.ok) throw new Error(data.error || '未知錯誤');
   return data;
 }

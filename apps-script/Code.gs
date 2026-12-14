@@ -4,11 +4,20 @@ const PAY_SHEET = '繳費紀錄';
 const BILL_HEADERS = ['id', '名稱', '類型', '結帳日', '繳款日', '扣款帳戶', '自動扣繳', '預設金額', '啟用', '備註', '週期', '繳費月份'];
 const PAY_HEADERS = ['月份', 'bill_id', '金額', '已繳', '更新時間'];
 
+// 存取密碼：專案設定 → 指令碼屬性 → 新增 TOKEN（自己取一組長一點的亂數字串）
+// 沒設定或密碼不對，一律拒絕。LINE webhook（doPost）不受影響
+function checkToken_(p) {
+  const expected = PropertiesService.getScriptProperties().getProperty('TOKEN');
+  if (!expected) return 'no_token';
+  return p.token === expected ? '' : 'unauthorized';
+}
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
   let result;
   try {
-    result = handle(p);
+    const denied = checkToken_(p);
+    result = denied ? { ok: false, error: denied } : handle(p);
   } catch (err) {
     result = { ok: false, error: String(err) };
   }

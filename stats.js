@@ -144,8 +144,10 @@ $('next').addEventListener('click', () => shift(1));
 async function load() {
   $('status').textContent = '載入中…';
   try {
-    const res = await fetch(API_URL + '?action=allPayments');
-    const json = await res.json();
+    const json = await SiteAuth.call(async token => {
+      const res = await fetch(API_URL + '?action=allPayments&token=' + encodeURIComponent(token));
+      return res.json();
+    });
     if (!json.ok) throw new Error(json.error || '未知錯誤');
     data = json;
     $('status').textContent = '';
